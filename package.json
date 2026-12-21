@@ -1,0 +1,2 @@
+{"name":"tomato-live","version":"1.0.0","engines":{"node":">=20"},"scripts":{"start":"node src/app.js"},
+"dependencies":{"bcryptjs":"^3.0.2","express":"^5.1.0","jsonwebtoken":"^9.0.2","pg":"^8.16.0","swagger-ui-express":"^5.0.1"}}
