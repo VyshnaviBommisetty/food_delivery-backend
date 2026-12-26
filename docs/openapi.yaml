@@ -1,0 +1,548 @@
+openapi: 3.0.3
+info:
+  title: Tomato Live API
+  version: 1.0.0
+  description: |
+    High-performance food delivery backend engineered for ~50,000 orders/day in a single city.
+
+    ### Key Architectural Highlights
+    - **Idempotent order creation** via `Idempotency-Key` header scoped per customer (`UNIQUE(customer_id, idempotency_key)`).
+    - **Strict order state machine**: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED` (with controlled `CANCELLED` transitions).
+    - **Payment-gated dispatch** with exact raw-body **HMAC-SHA256** webhook verification (`X-Signature: t=<unix>,v1=<hex>`) and event-ID idempotency.
+    - **Transactional outbox async dispatch queue** backed by PostgreSQL `FOR UPDATE SKIP LOCKED`.
+    - **Race-condition-safe offer acceptance** using row locks (`FOR UPDATE`), atomic conditional capacity updates, partial unique indexes, and DB `CHECK` constraints.
+    - **Real-time tracking** via **Server-Sent Events** (`GET /api/orders/:id/track` with `Accept: text/event-stream`) AND **Socket.IO** (`/socket.io`, event `order:subscribe`).
+    - **Grounded AI customer support** using real PostgreSQL tool queries and deterministic delay classification.
+
+servers:
+  - url: http://localhost:4000
+    description: Local / Dev server
+  - url: /
+    description: Current deployment host
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Users
+  - name: Orders
+  - name: Riders
+  - name: Payments
+  - name: Tracking
+  - name: Support
+  - name: Evaluation
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Pass JWT returned by `/api/auth/register`, `/api/auth/login`, or `/api/eval/actors`.
+    AdminProvisionKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Provision-Key
+      description: Server secret matching `ADMIN_PROVISION_KEY` for provisioning non-CUSTOMER accounts.
+    WebhookSignature:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: |
+        Format: `t=<unix_seconds>,v1=<hex_hmac_sha256>`
+        Computed as `HMAC-SHA256(WEBHOOK_SECRET, "<t>.<exact raw request body>")`.
+
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        code:
+          type: string
+        errors:
+          type: object
+          nullable: true
+
+    RegisterRequest:
+      type: object
+      required: [email, password, name]
+      properties:
+        email: { type: string, format: email, example: customer@example.com }
+        password: { type: string, minLength: 8, example: StrongPass123! }
+        name: { type: string, example: Asha Rao }
+        phone: { type: string, example: "+919876543210" }
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, example: customer@example.com }
+        password: { type: string, example: StrongPass123! }
+
+    ProvisionRequest:
+      type: object
+      required: [email, password, name, role]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8 }
+        name: { type: string }
+        phone: { type: string }
+        role: { type: string, enum: [RESTAURANT, RIDER, ADMIN] }
+        restaurant:
+          type: object
+          properties:
+            name: { type: string }
+            address: { type: string }
+            lat: { type: number, example: 16.5062 }
+            lng: { type: number, example: 80.648 }
+            avgPrepMinutes: { type: integer, example: 15 }
+        rider:
+          type: object
+          properties:
+            isAvailable: { type: boolean, example: true }
+            maxCapacity: { type: integer, example: 2 }
+            lat: { type: number, example: 16.507 }
+            lng: { type: number, example: 80.649 }
+
+    CreateOrderRequest:
+      type: object
+      required: [restaurant_id]
+      properties:
+        restaurant_id: { type: string, format: uuid }
+        amount_paise: { type: integer, minimum: 1, example: 25000, description: "Integer paise (25000 = INR 250.00)" }
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, quantity]
+            properties:
+              name: { type: string, example: Masala Dosa }
+              quantity: { type: integer, minimum: 1, example: 2 }
+              unit_price_paise: { type: integer, minimum: 1, example: 12500 }
+        delivery_address: { type: string, example: MG Road, Vijayawada }
+        delivery_lat: { type: number, example: 16.512 }
+        delivery_lng: { type: number, example: 80.655 }
+
+    UpdateOrderStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]
+        reason:
+          type: string
+          example: Kitchen out of item
+
+    RiderLocationRequest:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90, example: 16.507 }
+        lng: { type: number, minimum: -180, maximum: 180, example: 80.649 }
+        isAvailable: { type: boolean, example: true }
+
+    PaymentWebhookRequest:
+      type: object
+      required: [id, type, data]
+      properties:
+        id: { type: string, example: payment-event-001 }
+        type: { type: string, enum: [payment.succeeded, payment.failed] }
+        data:
+          type: object
+          required: [order_id, amount]
+          properties:
+            order_id: { type: string, format: uuid }
+            amount: { type: integer, example: 25000, description: "Integer paise" }
+
+    SupportAskRequest:
+      type: object
+      required: [question]
+      properties:
+        question: { type: string, example: Where is my order and why is it delayed? }
+        order_id: { type: string, format: uuid, nullable: true }
+
+    EvalActorsRequest:
+      type: object
+      properties:
+        riders: { type: integer, minimum: 0, maximum: 200, example: 10 }
+        restaurants: { type: integer, minimum: 0, maximum: 50, example: 3 }
+        customers: { type: integer, minimum: 0, maximum: 200, example: 5 }
+        near:
+          type: object
+          properties:
+            lat: { type: number, example: 16.5 }
+            lng: { type: number, example: 80.6 }
+        rider_capacity: { type: integer, minimum: 1, maximum: 10, example: 2 }
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness health check
+      responses:
+        "200":
+          description: Service is running
+
+  /health/db:
+    get:
+      tags: [Health]
+      summary: Database readiness health check
+      responses:
+        "200": { description: PostgreSQL is reachable }
+        "503": { description: PostgreSQL unavailable }
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a CUSTOMER account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201": { description: Customer registered and JWT returned }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "409": { description: Email already exists }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate user and return JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200": { description: Login successful }
+        "400": { description: Validation error or missing JSON body }
+        "401": { description: Invalid credentials }
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Get authenticated user profile
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Profile returned (password hash never included) }
+        "401": { description: Missing or invalid JWT }
+
+  /api/auth/provision:
+    post:
+      tags: [Auth]
+      summary: Provision RESTAURANT, RIDER, or ADMIN account
+      security:
+        - BearerAuth: []
+        - AdminProvisionKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProvisionRequest" }
+      responses:
+        "201": { description: Privileged account created }
+        "403": { description: Admin role or provision key required }
+
+  /api/users/restaurants:
+    get:
+      tags: [Users]
+      summary: List open restaurants
+      responses:
+        "200": { description: Open restaurants array }
+
+  /api/users:
+    get:
+      tags: [Users]
+      summary: List users (ADMIN only, paginated)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string, enum: [CUSTOMER, RESTAURANT, RIDER, ADMIN] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200": { description: Paginated users }
+        "403": { description: Admin only }
+
+  /api/orders:
+    post:
+      tags: [Orders]
+      summary: Create an order (CUSTOMER/ADMIN, supports Idempotency-Key)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+          description: Prevents duplicate order creation on retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateOrderRequest" }
+      responses:
+        "201": { description: Order created }
+        "200": { description: Idempotent replay — existing order returned }
+        "400": { description: Validation error }
+        "403": { description: Only customers can place orders }
+    get:
+      tags: [Orders]
+      summary: List caller's own orders (paginated)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200": { description: Paginated orders }
+
+  /api/orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Get order details by ID (owner customer, owning restaurant, assigned rider, or admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Order details }
+        "403": { description: Unauthorized access }
+        "404": { description: Order not found }
+
+  /api/orders/{id}/status:
+    post:
+      tags: [Orders]
+      summary: Transition order status through state machine
+      description: |
+        Allowed lifecycle: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED` (or `CANCELLED`).
+        - Transitioning to `ACCEPTED` or `READY` requires `paymentStatus === PAID`.
+        - Transitioning to `READY` atomically enqueues an asynchronous dispatch job.
+        - Transitioning to `DELIVERED` or `CANCELLED` releases assigned rider capacity.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateOrderStatusRequest" }
+      responses:
+        "200": { description: "Order updated (includes `dispatchQueued: true` on READY)" }
+        "403": { description: Caller role not permitted for this transition }
+        "409": { description: Invalid transition or unpaid order }
+
+  /api/orders/{id}/track:
+    get:
+      tags: [Tracking]
+      summary: Track order in real time (SSE stream or JSON snapshot)
+      description: |
+        Supports two consumption modes:
+        1. **JSON Snapshot**: Send normal `GET /api/orders/{id}/track` with `Authorization: Bearer <token>`.
+        2. **Server-Sent Events (SSE)**: Send `Accept: text/event-stream` or `?stream=true`. Supports `?token=<jwt>` for browser `EventSource`.
+        3. **Socket.IO**: Connect to `/socket.io` with `auth: { token: "<jwt>" }`, emit `order:subscribe` with `{ orderId }`, listen to `order:snapshot` and `order:update`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: stream
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: token
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Tracking snapshot JSON or text/event-stream }
+        "403": { description: Unauthorized customer }
+        "404": { description: Order not found }
+
+  /api/riders/{id}:
+    get:
+      tags: [Riders]
+      summary: Get rider profile and online status
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Rider profile }
+
+  /api/riders/{id}/location:
+    post:
+      tags: [Riders]
+      summary: Update rider GPS location (ping every ~5s; >60s silent = offline)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiderLocationRequest" }
+      responses:
+        "200": { description: Location updated and broadcast to active order tracking streams }
+        "400": { description: Invalid lat/lng }
+        "403": { description: Cannot update another rider }
+
+  /api/riders/{id}/availability:
+    patch:
+      tags: [Riders]
+      summary: Toggle rider availability
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isAvailable]
+              properties:
+                isAvailable: { type: boolean }
+      responses:
+        "200": { description: Availability updated }
+
+  /api/riders/{id}/offers:
+    get:
+      tags: [Riders]
+      summary: List active (non-expired) pending delivery offers for rider
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Active offers list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  offers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        offer_id: { type: string, format: uuid }
+                        order_id: { type: string, format: uuid }
+                        distance_km: { type: number }
+                        expires_at: { type: string, format: date-time }
+
+  /api/riders/{id}/offers/{offerId}/accept:
+    post:
+      tags: [Riders]
+      summary: Atomically accept a delivery offer (race-condition safe)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: offerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Offer accepted and order assigned }
+        "403": { description: Wrong rider }
+        "409": { description: Already assigned, offline, unavailable, or capacity exceeded }
+        "410": { description: Offer expired }
+
+  /api/riders/{id}/offers/{offerId}/reject:
+    post:
+      tags: [Riders]
+      summary: Reject a delivery offer and immediately redispatch
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: offerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Offer rejected and redispatch queued }
+
+  /api/payments/webhook:
+    post:
+      tags: [Payments]
+      summary: Receive signed payment webhook event
+      description: |
+        Must include header `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`.
+        Signature is calculated over `"<t>.<exact raw request body>"` using `WEBHOOK_SECRET`.
+        Verified with timing-safe comparison. Deduplicated by event `id`.
+      security: [{ WebhookSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentWebhookRequest" }
+      responses:
+        "200": { description: Webhook verified and processed (or idempotent duplicate) }
+        "400": { description: Amount mismatch or malformed payload }
+        "401": { description: Invalid or expired signature }
+
+  /api/support/ask:
+    post:
+      tags: [Support]
+      summary: Ask AI customer support assistant (grounded in live PostgreSQL order data)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupportAskRequest" }
+      responses:
+        "200": { description: Grounded support answer with delay classification and tools used }
+        "401": { description: Authentication required }
+
+  /api/eval/actors:
+    post:
+      tags: [Evaluation]
+      summary: Generate evaluation riders, restaurants, and customers (requires EVAL_MODE=true)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EvalActorsRequest" }
+      responses:
+        "201": { description: Evaluation actors created with JWT tokens }
+        "403": { description: EVAL_MODE is disabled }

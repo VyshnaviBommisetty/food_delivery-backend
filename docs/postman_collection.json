@@ -1,0 +1,190 @@
+{
+  "info": {
+    "name": "Tomato Live Backend API",
+    "description": "Complete API test collection for Tomato Live food delivery backend",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "customerToken", "value": "" },
+    { "key": "restaurantToken", "value": "" },
+    { "key": "riderToken", "value": "" },
+    { "key": "restaurantId", "value": "" },
+    { "key": "riderId", "value": "" },
+    { "key": "orderId", "value": "" },
+    { "key": "offerId", "value": "" },
+    { "key": "webhookSecret", "value": "whsec_aiopen_r2_test" }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+    },
+    {
+      "name": "DB Health Check",
+      "request": { "method": "GET", "url": "{{baseUrl}}/health/db" }
+    },
+    {
+      "name": "Eval - Create Actors",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"riders\": 5,\n  \"restaurants\": 2,\n  \"customers\": 2,\n  \"near\": { \"lat\": 16.5, \"lng\": 80.6 },\n  \"rider_capacity\": 2\n}"
+        },
+        "url": "{{baseUrl}}/api/eval/actors"
+      }
+    },
+    {
+      "name": "Auth - Register Customer",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"student@example.com\",\n  \"password\": \"StrongPass123!\",\n  \"name\": \"Student Tester\"\n}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      }
+    },
+    {
+      "name": "Auth - Login",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"student@example.com\",\n  \"password\": \"StrongPass123!\"\n}"
+        },
+        "url": "{{baseUrl}}/api/auth/login"
+      }
+    },
+    {
+      "name": "Auth - Me",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+        "url": "{{baseUrl}}/api/auth/me"
+      }
+    },
+    {
+      "name": "Orders - Create (Idempotent)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+          { "key": "Idempotency-Key", "value": "demo-order-key-001" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"restaurant_id\": \"{{restaurantId}}\",\n  \"amount_paise\": 25000,\n  \"delivery_lat\": 16.512,\n  \"delivery_lng\": 80.655,\n  \"items\": [{ \"name\": \"Veg Biryani\", \"quantity\": 1, \"unit_price_paise\": 25000 }]\n}"
+        },
+        "url": "{{baseUrl}}/api/orders"
+      }
+    },
+    {
+      "name": "Payments - Signed Webhook (payment.succeeded)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "const t = Math.floor(Date.now() / 1000);",
+              "const rawBody = pm.request.body.raw;",
+              "const secret = pm.collectionVariables.get('webhookSecret');",
+              "const sig = CryptoJS.HmacSHA256(`${t}.${rawBody}`, secret).toString(CryptoJS.enc.Hex);",
+              "pm.request.headers.upsert({ key: 'X-Signature', value: `t=${t},v1=${sig}` });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"id\":\"evt-demo-001\",\"type\":\"payment.succeeded\",\"data\":{\"order_id\":\"{{orderId}}\",\"amount\":25000}}"
+        },
+        "url": "{{baseUrl}}/api/payments/webhook"
+      }
+    },
+    {
+      "name": "Orders - Mark ACCEPTED",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{restaurantToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{ \"status\": \"ACCEPTED\" }" },
+        "url": "{{baseUrl}}/api/orders/{{orderId}}/status"
+      }
+    },
+    {
+      "name": "Orders - Mark READY (triggers dispatch)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{restaurantToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{ \"status\": \"READY\" }" },
+        "url": "{{baseUrl}}/api/orders/{{orderId}}/status"
+      }
+    },
+    {
+      "name": "Riders - Update Location",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{riderToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{ \"lat\": 16.505, \"lng\": 80.605 }" },
+        "url": "{{baseUrl}}/api/riders/{{riderId}}/location"
+      }
+    },
+    {
+      "name": "Riders - List Offers",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{riderToken}}" }],
+        "url": "{{baseUrl}}/api/riders/{{riderId}}/offers"
+      }
+    },
+    {
+      "name": "Riders - Accept Offer",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{riderToken}}" }],
+        "url": "{{baseUrl}}/api/riders/{{riderId}}/offers/{{offerId}}/accept"
+      }
+    },
+    {
+      "name": "Tracking - Get Snapshot",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+        "url": "{{baseUrl}}/api/orders/{{orderId}}/track"
+      }
+    },
+    {
+      "name": "Support - Ask Assistant",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"question\": \"Where is my order and has payment been received?\",\n  \"order_id\": \"{{orderId}}\"\n}"
+        },
+        "url": "{{baseUrl}}/api/support/ask"
+      }
+    }
+  ]
+}

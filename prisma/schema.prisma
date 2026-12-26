@@ -1,0 +1,225 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  RESTAURANT
+  RIDER
+  ADMIN
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+enum DispatchJobType {
+  DISPATCH_ORDER
+  CHECK_OFFER_EXPIRY
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id           String      @id @default(uuid())
+  email        String      @unique
+  passwordHash String      @map("password_hash")
+  name         String
+  phone        String?
+  role         Role        @default(CUSTOMER)
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  restaurant     Restaurant?
+  rider          Rider?
+  customerOrders Order[]     @relation("CustomerOrders")
+
+  @@index([role])
+  @@map("users")
+}
+
+model Restaurant {
+  id             String   @id @default(uuid())
+  ownerId        String   @unique @map("owner_id")
+  name           String
+  address        String?
+  lat            Float
+  lng            Float
+  isOpen         Boolean  @default(true) @map("is_open")
+  avgPrepMinutes Int      @default(15) @map("avg_prep_minutes")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  owner  User    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([lat, lng])
+  @@index([isOpen])
+  @@map("restaurants")
+}
+
+model Rider {
+  id               String    @id @default(uuid())
+  userId           String    @unique @map("user_id")
+  isAvailable      Boolean   @default(true) @map("is_available")
+  lat              Float?
+  lng              Float?
+  lastLocationAt   DateTime? @map("last_location_at")
+  maxCapacity      Int       @default(1) @map("max_capacity")
+  activeDeliveries Int       @default(0) @map("active_deliveries")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedOrders Order[]         @relation("AssignedRiderOrders")
+  offers         DeliveryOffer[]
+
+  @@index([isAvailable, lastLocationAt, activeDeliveries])
+  @@index([lat, lng])
+  @@map("riders")
+}
+
+model Order {
+  id                  String        @id @default(uuid())
+  customerId          String        @map("customer_id")
+  restaurantId        String        @map("restaurant_id")
+  riderId             String?       @map("rider_id")
+  idempotencyKey      String?       @map("idempotency_key")
+  status              OrderStatus   @default(PLACED)
+  paymentStatus       PaymentStatus @default(PENDING) @map("payment_status")
+  amountPaise         Int           @map("amount_paise")
+  items               Json?
+  deliveryAddress     String?       @map("delivery_address")
+  deliveryLat         Float?        @map("delivery_lat")
+  deliveryLng         Float?        @map("delivery_lng")
+  estimatedDeliveryAt DateTime?     @map("estimated_delivery_at")
+  placedAt            DateTime      @default(now()) @map("placed_at")
+  acceptedAt          DateTime?     @map("accepted_at")
+  readyAt             DateTime?     @map("ready_at")
+  pickedUpAt          DateTime?     @map("picked_up_at")
+  deliveredAt         DateTime?     @map("delivered_at")
+  cancelledAt         DateTime?     @map("cancelled_at")
+  cancelReason        String?       @map("cancel_reason")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  customer      User                 @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
+  restaurant    Restaurant           @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  rider         Rider?               @relation("AssignedRiderOrders", fields: [riderId], references: [id], onDelete: SetNull)
+  offers        DeliveryOffer[]
+  paymentEvents PaymentEvent[]
+  statusHistory OrderStatusHistory[]
+  dispatchJobs  DispatchJob[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([customerId, createdAt])
+  @@index([restaurantId, status])
+  @@index([riderId, status])
+  @@index([status, paymentStatus])
+  @@map("orders")
+}
+
+model OrderStatusHistory {
+  id         String       @id @default(uuid())
+  orderId    String       @map("order_id")
+  fromStatus OrderStatus? @map("from_status")
+  toStatus   OrderStatus  @map("to_status")
+  actorId    String?      @map("actor_id")
+  actorRole  String?      @map("actor_role")
+  note       String?
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+model DeliveryOffer {
+  id            String      @id @default(uuid())
+  orderId       String      @map("order_id")
+  riderId       String      @map("rider_id")
+  status        OfferStatus @default(PENDING)
+  distanceKm    Float?      @map("distance_km")
+  attemptNumber Int         @default(1) @map("attempt_number")
+  expiresAt     DateTime    @map("expires_at")
+  respondedAt   DateTime?   @map("responded_at")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider Rider @relation(fields: [riderId], references: [id], onDelete: Cascade)
+
+  @@index([riderId, status, expiresAt])
+  @@index([orderId, status])
+  @@index([orderId, riderId])
+  @@map("delivery_offers")
+}
+
+model DispatchJob {
+  id          String          @id @default(uuid())
+  orderId     String          @map("order_id")
+  type        DispatchJobType
+  status      JobStatus       @default(PENDING)
+  payload     Json?
+  attempts    Int             @default(0)
+  maxAttempts Int             @default(5) @map("max_attempts")
+  runAt       DateTime        @default(now()) @map("run_at")
+  lockedAt    DateTime?       @map("locked_at")
+  lastError   String?         @map("last_error")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status, runAt])
+  @@index([orderId, type, status])
+  @@map("dispatch_jobs")
+}
+
+model PaymentEvent {
+  id                 String   @id @default(uuid())
+  eventId            String   @unique @map("event_id")
+  orderId            String   @map("order_id")
+  eventType          String   @map("event_type")
+  amountPaise        Int      @map("amount_paise")
+  status             String
+  rawPayload         Json     @map("raw_payload")
+  signatureTimestamp Int?     @map("signature_timestamp")
+  processedAt        DateTime @default(now()) @map("processed_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, processedAt])
+  @@map("payment_events")
+}

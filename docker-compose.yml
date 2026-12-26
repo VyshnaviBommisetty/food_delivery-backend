@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tomato_live
+      POSTGRES_USER: tomato_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_only}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato_user -d tomato_live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-4000}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      DATABASE_URL: postgresql://tomato_user:${POSTGRES_PASSWORD:-change_me_local_only}@postgres:5432/tomato_live?schema=public
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (min 32 chars)}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-24h}
+      ADMIN_PROVISION_KEY: ${ADMIN_PROVISION_KEY:?Set ADMIN_PROVISION_KEY}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET}
+      WEBHOOK_TOLERANCE_SECONDS: ${WEBHOOK_TOLERANCE_SECONDS:-300}
+      RIDER_OFFLINE_AFTER_SECONDS: ${RIDER_OFFLINE_AFTER_SECONDS:-60}
+      DISPATCH_OFFER_TTL_SECONDS: ${DISPATCH_OFFER_TTL_SECONDS:-30}
+      DISPATCH_MAX_RADIUS_KM: ${DISPATCH_MAX_RADIUS_KM:-15}
+      DISPATCH_POLL_INTERVAL_MS: ${DISPATCH_POLL_INTERVAL_MS:-1000}
+      EVAL_MODE: ${EVAL_MODE:-false}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      DISPATCH_WORKER_ENABLED: "true"
+
+volumes:
+  pgdata:

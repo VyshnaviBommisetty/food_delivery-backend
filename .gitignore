@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+*.log
+npm-debug.log*
+dist/
+coverage/
+.DS_Store
+
+# Environment secrets
+.env.*
+!.env.example
