@@ -15,8 +15,6 @@ info:
     - **Grounded AI customer support** using real PostgreSQL tool queries and deterministic delay classification.
 
 servers:
-  - url: http://localhost:4000
-    description: Local / Dev server
   - url: /
     description: Current deployment host
 
