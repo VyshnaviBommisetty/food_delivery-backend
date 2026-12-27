@@ -194,3 +194,29 @@ docker compose up -d --build
 3. Build command: `npm ci && npx prisma generate`
 4. Start command: `npx prisma migrate deploy && npm start`
 5. Health check path: `/health` (readiness: `/health/db`).
+
+
+## Live Demo
+- API docs: https://tomato-live-api-e0fa.onrender.com/docs
+- Health: https://tomato-live-api-e0fa.onrender.com/health
+- The free service sleeps when idle, so the first request may take about a minute.
+
+## Test Logins
+| Role | Email | Password |
+| Customer | customer@test.com | TestPass123! |
+| Restaurant | restaurant@test.com | TestPass123! |
+| Rider | rider@test.com | TestPass123! |
+
+## Feature Status
+| Feature | Status |
+| Health check, API docs | Tested on live |
+| Register, login, account provisioning | Tested on live |
+| Order creation and idempotency | Tested on live |
+| Signed payment webhook | Tested on live (successful payment) |
+| Order states, rider dispatch, offer acceptance | Tested on live (one full delivery) |
+| Live tracking | Status snapshot tested on live; SSE and Socket.IO streams  tested on live |
+| Customer support | Tested on live; rule-based, grounded in order data (no AI model enabled) |
+
+## AI Usage Log
+| Tool | Used for | What I checked or changed |
+| Claude,chatGpt,antigravity | Render and Neon deployment, debugging, test script, architecture document | Ran the commands by undersatnding, set environment variables and checked the live results | |
