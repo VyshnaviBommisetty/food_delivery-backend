@@ -57,6 +57,7 @@ function formatOrder(order) {
     paymentStatus: order.paymentStatus,
     amountPaise: order.amountPaise,
     amount_paise: order.amountPaise,
+    total: order.amountPaise,
     items: order.items,
     deliveryAddress: order.deliveryAddress,
     deliveryLat: order.deliveryLat,

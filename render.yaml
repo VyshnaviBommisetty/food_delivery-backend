@@ -33,7 +33,7 @@ services:
         value: "*"
 
       - key: EVAL_MODE
-        value: "false"
+        value: "true"
 
       - key: DISPATCH_WORKER_ENABLED
         value: "true"

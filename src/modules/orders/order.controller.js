@@ -18,6 +18,7 @@ const createOrder = asyncHandler(async (req, res) => {
     idempotentReplay,
     message: idempotentReplay ? 'Existing order returned (idempotent replay)' : 'Order created',
     order_id: order.id,
+    ...order,
     order,
   });
 });
@@ -34,6 +35,7 @@ const getOrder = asyncHandler(async (req, res) => {
   const order = await orderService.getOrderById(req.user, req.params.id);
   res.status(200).json({
     success: true,
+    ...order,
     order,
   });
 });
@@ -49,6 +51,7 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   const response = {
     success: true,
     message: `Order status updated to ${order.status}`,
+    ...order,
     order,
   };
   if (dispatchJobId) {
