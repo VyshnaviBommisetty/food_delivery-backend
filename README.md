@@ -216,7 +216,9 @@ docker compose up -d --build
 | Order states, rider dispatch, offer acceptance | Tested on live (one full delivery) |
 | Live tracking | Status snapshot tested on live; SSE and Socket.IO streams  tested on live |
 | Customer support | Tested on live; rule-based, grounded in order data (no AI model enabled) |
+Evaluation mode (`EVAL_MODE=true`) is enabled for automated testing.
+AI support is rule-based: the code calls `get_customer_order` and `classify_delay_reason`; no AI model selects tools.
 
 ## AI Usage Log
 | Tool | Used for | What I checked or changed |
-| Claude,chatGpt,antigravity | Render and Neon deployment, debugging, test script, architecture document | Ran the commands by undersatnding, set environment variables and checked the live results | |
+| Claude, ChatGPT, Antigravity | Render and Neon deployment, debugging, test scripts, architecture document | Ran the commands and understood them, set environment variables, checked the live results |
